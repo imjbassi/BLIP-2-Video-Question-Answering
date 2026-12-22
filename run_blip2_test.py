@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import zipfile
 import logging
@@ -54,7 +55,11 @@ if test_ann is None:
 
 # Group annotations by video
 if isinstance(test_ann, dict):
-    video_items = list(test_ann.items())
+    video_items = []
+    for vid, video_data in test_ann.items():
+        if isinstance(video_data, dict):
+            video_data = video_data.get("mc_question", [])
+        video_items.append((vid, video_data))
 elif isinstance(test_ann, list):
     grouped = {}
     for q in test_ann:
@@ -68,6 +73,23 @@ else:
     raise RuntimeError("Annotation format not recognized.")
 
 submission = {}
+
+def parse_choice(ans, options):
+    # Map one generated answer to an option index, or None if it cannot be resolved.
+    text = ans.strip().lower()
+    if not text:
+        return None
+    for i, opt in enumerate(options):
+        if text == str(opt).strip().lower():
+            return i
+    m = re.match(r"^((?:option|answer)\s*:?\s*)?(\(?)([a-e])([.):]?)(?:\s+(.*))?$", text)
+    if m:
+        i = ord(m.group(3)) - ord("a")
+        rest = (m.group(5) or "").strip()
+        marked = bool(m.group(1) or m.group(2) or m.group(4))
+        if i < len(options) and (not rest or marked or rest == str(options[i]).strip().lower()):
+            return i
+    return None
 
 def process_video(item):
     video_id, questions = item
@@ -130,7 +152,7 @@ def process_video(item):
                     logging.error(f"Could not save {pos} frame for {video_id}: {e}")
         cap.release()
         os.remove(tmp_video_path)
-    if not frames_extracted:
+    if all(img is None for img in frames_extracted.values()):
         logging.error(f"No frames for video {video_id}.")
         return (video_id, [])
     predictions = []
@@ -158,26 +180,17 @@ def process_video(item):
             logging.info(f"Video {video_id} Q{q_id} {pos} frame answer: \"{out_text}\"")
         chosen_idx = 0
         if frame_answers:
-            norm_ans = [ans.lower().strip() for ans in frame_answers]
-            # Check for explicit option letter in answer
-            for ans in norm_ans:
-                if ans in ["a", "(a)", "option a", "answer a"]: chosen_idx = 0; break
-                if ans in ["b", "(b)", "option b", "answer b"]: chosen_idx = 1; break
-                if ans in ["c", "(c)", "option c", "answer c"]: chosen_idx = 2; break
-            if len(frame_answers) > 1:
-                counts = [0,0,0]
-                for ans in norm_ans:
-                    for i, opt in enumerate(options):
-                        if opt.lower() == ans:
-                            counts[i] += 1
-                if max(counts) > len(norm_ans)//2:
-                    chosen_idx = counts.index(max(counts))
+            # Map each frame answer (option letter or option text) to an option index
+            frame_idx = [parse_choice(ans, options[:3]) for ans in frame_answers]
+            votes = [i for i in frame_idx if i is not None]
+            if votes:
+                counts = [votes.count(i) for i in range(3)]
+                tied = [i for i in range(3) if counts[i] == max(counts)]
+                mid_idx = frame_idx[len(frame_idx)//2]  # default to middle frame's answer on tie
+                if mid_idx in tied:
+                    chosen_idx = mid_idx
                 else:
-                    mid_ans = norm_ans[len(norm_ans)//2]  # default to middle frame's answer on tie
-                    for i, opt in enumerate(options):
-                        if opt.lower() == mid_ans:
-                            chosen_idx = i
-                            break
+                    chosen_idx = next(i for i in votes if i in tied)
         if chosen_idx < 0 or chosen_idx >= len(options):
             chosen_idx = 0
         chosen_text = options[chosen_idx]

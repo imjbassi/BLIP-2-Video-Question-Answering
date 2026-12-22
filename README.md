@@ -60,8 +60,8 @@ The system extracts representative frames from each input video, applies multimo
 ### Clone and Setup
 
 ```bash
-git clone https://github.com/yourusername/blip2-vqa.git
-cd blip2-vqa
+git clone https://github.com/imjbassi/BLIP-2-Video-Question-Answering.git
+cd BLIP-2-Video-Question-Answering
 pip install torch torchvision transformers opencv-python tqdm
 ```
 
@@ -73,25 +73,36 @@ pip install torch torchvision transformers opencv-python tqdm
 ### Run Inference
 
 ```bash
-python vqa_inference.py
+python run_blip2_validation.py
 ```
 
-The output will be saved as `submission.json` in the current directory.
+The output will be saved as `submission.json` in the current directory. Run `python submission.py` afterwards to flatten it into `submission_fixed.json`.
+
+`vqa_inference.py` is a command-line variant that samples a configurable number of frames (8 by default) and writes `vqa_predictions.json`:
+
+```bash
+python vqa_inference.py --video_dir valid_videos/videos --annotations mc_question_valid_annotations/mc_question_valid.json
+```
+
+`run_blip2_test.py` runs the test split from `test_videos.zip` and `test_annotations.zip` and writes `submission_test.json`.
 
 ---
 
 ## Directory Structure
 
 ```bash
-blip2-vqa/
+BLIP-2-Video-Question-Answering/
 │
-├── vqa_inference.py               # Main pipeline script
-├── submission.json                # Output predictions for EvalAI
+├── run_blip2_validation.py        # Main pipeline script (validation split, 3 frames)
+├── vqa_inference.py               # Command-line variant (configurable frame count)
+├── run_blip2_test.py              # Test split pipeline (reads the challenge zip files)
+├── submission.py                  # Flattens submission.json into submission_fixed.json
+├── cut_frame_mapping_valid.json
+├── submission.json                # Output predictions (created by run_blip2_validation.py)
 ├── valid_videos/
-│   └── videos/                    # Raw .mp4 input videos
+│   └── videos/                    # Raw .mp4 input videos (not included)
 ├── mc_question_valid_annotations/
-│   └── mc_question_valid.json     # EvalAI question annotation format
-├── A_flowchart_infographic_visually_illustrates_Video.png
+│   └── mc_question_valid.json     # EvalAI question annotation format (not included)
 └── README.md
 ```
 
@@ -112,21 +123,26 @@ blip2-vqa/
 
 > What is the woman doing in the video?
 
+**Options:**
+
+> (A) She is cooking. (B) She is dancing. (C) She is reading.
+
 **Predicted Answer:**
 
-> She is dancing.
+> B
 
 **JSON Output Format:**
 
+`run_blip2_validation.py` writes one list of option letters per video, in question order:
+
 ```json
-[
-  {
-    "question_id": "abcd1234",
-    "answer": "She is dancing."
-  },
+{
+  "video_1234": ["B", "A", "C"],
   ...
-]
+}
 ```
+
+`vqa_inference.py` writes a list of `{"question_id": ..., "answer": "B"}` entries, and `run_blip2_test.py` writes `{"id": ..., "answer_id": 1, "answer": "She is dancing."}` entries per video.
 
 ---
 
@@ -172,10 +188,10 @@ pip install torch torchvision transformers opencv-python tqdm
 | 8-shot          | 55.1%                   |
 | All-shot        | 58.9%                   |
 
-*Note: Actual results may vary depending on model checkpoint and prompt design.*
+*Note: These figures are illustrative placeholders, not scores measured with this code. The scripts in this repository only run zero-shot inference and do not compute accuracy; real scores come from the EvalAI evaluation of a submission. Actual results may vary depending on model checkpoint and prompt design.*
 
 ---
 
 ## License
 
-This project is licensed for academic and non-commercial use. See `LICENSE` for details.
+This project is licensed for academic and non-commercial use.

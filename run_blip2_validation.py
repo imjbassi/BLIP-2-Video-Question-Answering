@@ -31,6 +31,8 @@ with open(ANNOTATION_FILE, 'r') as f:
 if os.path.exists(OUTPUT_FILE):
     with open(OUTPUT_FILE, 'r') as f:
         submission = json.load(f)
+    if not isinstance(submission, dict):
+        raise SystemExit(f"{OUTPUT_FILE} exists but is not a {{video_id: [answers]}} file; move it away before running.")
 else:
     submission = {}
 
@@ -71,6 +73,8 @@ def predict_answer(question, options, frames):
         if "(" in answer and ")" in answer:
             answer = answer.strip("()")
         answer = answer.strip().lower()
+        if not answer:
+            continue
         if answer in letter_map:
             counts[letter_map[answer]] += 1
         else:
@@ -94,12 +98,16 @@ for video_id, video_data in tqdm(annotations.items()):
         continue
 
     frames = extract_frames(video_path)
+    if not frames:
+        logging.warning(f"Skipping {video_id}: no frames could be read")
+        continue
     questions = video_data["mc_question"]
     submission[video_id] = []
 
     for i, q in enumerate(questions):
         if not isinstance(q, dict) or "question" not in q or "options" not in q:
-            logging.warning(f"Skipping malformed question at {video_id}[{i}]: {q}")
+            logging.warning(f"Malformed question at {video_id}[{i}], defaulting to 'A': {q}")
+            submission[video_id].append("A")  # keep answer positions aligned with question indices
             continue
         pred = predict_answer(q["question"], q["options"], frames)
         submission[video_id].append(pred)

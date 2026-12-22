@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import argparse
 import logging
@@ -61,15 +62,43 @@ def load_annotations(ann_path):
             return data['questions']
         if 'annotations' in data:
             return data['annotations']
-        if isinstance(data, list):
-            return data
+        # Perception Test layout: {video_id: {"metadata": ..., "mc_question": [...]}}
+        questions = []
+        for video_id, video_data in data.items():
+            if not isinstance(video_data, dict):
+                continue
+            for i, q in enumerate(video_data.get('mc_question') or []):
+                if not isinstance(q, dict):
+                    continue
+                q = dict(q)
+                q.setdefault('video_id', video_id)
+                q.setdefault('question_id', f"{video_id}_q{i}")
+                questions.append(q)
+        return questions
     return data if data else []
+
+def parse_choice(ans, options):
+    # Map one generated answer to an option index, or None if it cannot be resolved.
+    text = ans.strip().lower()
+    if not text:
+        return None
+    for i, opt in enumerate(options):
+        if text == str(opt).strip().lower():
+            return i
+    m = re.match(r"^((?:option|answer)\s*:?\s*)?(\(?)([a-e])([.):]?)(?:\s+(.*))?$", text)
+    if m:
+        i = ord(m.group(3)) - ord("a")
+        rest = (m.group(5) or "").strip()
+        marked = bool(m.group(1) or m.group(2) or m.group(4))
+        if i < len(options) and (not rest or marked or rest == str(options[i]).strip().lower()):
+            return i
+    return None
 
 def main():
     parser = argparse.ArgumentParser(description="BLIP2 VQA Validation Script (Multiple-Choice Video QA)")
     parser.add_argument("--video_dir", required=True, help="Directory containing validation videos")
     parser.add_argument("--annotations", required=True, help="Path to mc_question_valid_annotations.json or .zip")
-    parser.add_argument("--output", default="submission.json", help="Output JSON file for predictions")
+    parser.add_argument("--output", default="vqa_predictions.json", help="Output JSON file for predictions")
     parser.add_argument("--frames", type=int, default=8, help="Number of frames to sample per video")
     parser.add_argument("--device", default="cuda", help="Device for model (cuda or cpu)")
     parser.add_argument("--verbose", action="store_true", help="Enable verbose logging")
@@ -100,7 +129,7 @@ def main():
     logging.info(f"Loading BLIP-2 model ({model_name})...")
     device = torch.device(args.device if torch.cuda.is_available() and args.device == "cuda" else "cpu")
     processor = Blip2Processor.from_pretrained(model_name)
-    model = Blip2ForConditionalGeneration.from_pretrained(model_name, device_map="auto")
+    model = Blip2ForConditionalGeneration.from_pretrained(model_name)
     model.to(device)
     model.eval()
 
@@ -155,26 +184,12 @@ def main():
                 answers_per_frame.append(ans_text)
             # Aggregate frame answers by simple majority or pattern
             answer_choice = None
-            # If any frame answer starts with a valid letter
-            for ans in answers_per_frame:
-                if ans and ans[0] in ['A', 'B', 'C']:
-                    answer_choice = ans[0]
-                    break
-            # Try matching full text to option
-            if not answer_choice:
-                for ans in answers_per_frame:
-                    for i, opt in enumerate(options[:len(letters)]):
-                        if ans.lower().strip() == opt.lower().strip():
-                            answer_choice = letters[i]
-                            break
-                    if answer_choice:
-                        break
-            # Fallback: use mode's first character
-            if not answer_choice:
-                if answers_per_frame:
-                    mode_ans = max(set(answers_per_frame), key=answers_per_frame.count)
-                    if mode_ans and mode_ans[0] in ['A','B','C']:
-                        answer_choice = mode_ans[0]
+            # Map each frame answer (option text or option letter) to an option, then vote
+            votes = [parse_choice(ans, options[:len(letters)]) for ans in answers_per_frame]
+            votes = [v for v in votes if v is not None]
+            if votes:
+                # Most frequent option; ties go to the option seen first
+                answer_choice = letters[max(votes, key=lambda v: (votes.count(v), -votes.index(v)))]
             # Default in extreme case
             if not answer_choice:
                 answer_choice = 'A'
